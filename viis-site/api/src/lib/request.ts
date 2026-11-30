@@ -23,7 +23,12 @@ export function clientIp(request: HttpRequest): string {
   return first ? stripPort(first) : UNKNOWN_IP;
 }
 
-/** The first half of a SHA-256: a stable pseudonym that cannot be reversed to the value. */
+/**
+ * The first half of a SHA-256. Stable, so it can be counted and compared,
+ * but not anonymous: anyone holding it can hash a guess (an address, an
+ * email) and match it. A stored hash is personal data and is handled as
+ * such; it is unkeyed, the same for every value of a kind.
+ */
 export const sha256Prefix = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 32);
 
 export const hashIp = (ip: string): string => sha256Prefix(ip);

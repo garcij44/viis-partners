@@ -19,8 +19,10 @@
  * street addressing. It appears here only; see the structured-data note in
  * Layout.astro for why it stays out of the ProfessionalService node.
  *
- * Updated 2026-11-30 for the bot defences: Cloudflare Turnstile on the form
- * (api/src/lib/turnstile.ts), reserved-domain submissions kept as spam with
+ * Updated 2026-11-30 for the bot defences, and to stop calling the stored
+ * hashes irreversible (an unkeyed hash can be matched against guesses):
+ * Cloudflare Turnstile on the form (api/src/lib/turnstile.ts), reserved-domain
+ * submissions kept as spam with
  * the email hashed (api/src/lib/spam.ts), and the confirmation email, which
  * now carries nothing the visitor typed and can be held back by an hourly
  * cap (api/src/lib/ackBudget.ts).
@@ -64,9 +66,9 @@ const gaId = 'G-MHQNGNC9YY';
 				</p>
 				<p>
 					With those fields we record the time of the request, your browser's identifying string,
-					and a hash of your network address. The address itself is never stored: it is run through
-					SHA-256 and only the first half of the result is kept, which cannot be turned back into
-					the address. The hash is stored with your request and counted for one hour so that a
+					and your network address, stored only as a hash: it is run through SHA-256 and the first
+					half of the result is kept. A hash can be matched against guesses, so we treat it as
+					personal data. The hash is stored with your request and counted for one hour so that a
 					single source cannot flood the form; after five requests in an hour the form refuses
 					until the hour is up.
 				</p>
@@ -89,8 +91,8 @@ const gaId = 'G-MHQNGNC9YY';
 					The form also carries a hidden checkbox that a person never sees. Automated submissions
 					that tick it are discarded without being stored. A request that gives a reserved test
 					address such as example.com as its website is treated as automated too: it is kept only
-					as a spam record, with the email address replaced by the same kind of hash as the network
-					address, and no email is sent.
+					as a spam record, with the email address stored only as a hash, made the same way as the
+					network address and treated as personal data in the same way, and no email is sent.
 				</p>
 				<p>
 					When a request is accepted, we get a notification with what you typed and the campaign
