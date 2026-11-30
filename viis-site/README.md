@@ -50,6 +50,7 @@ Environment variables, or `az staticwebapp appsettings set`).
 | `MAIL_NOTIFY_TO`                 | No       | Where new-lead notifications go. Default `jgarcia@viispartners.com`.                         |
 | `MAIL_TRANSPORT`                 | No       | `acs` (default) or `log`. `log` writes emails to the function log instead of sending; local use only. |
 | `RATE_LIMIT_PER_HOUR`            | No       | Submissions accepted per client address per hour. Default `5`.                               |
+| `ACK_LIMIT_PER_HOUR`             | No       | Acknowledgement emails sent across all visitors in any rolling hour. Default `10`, max `1000`; an unusable value falls back to `10` and logs `audit.config.warning`. Over the cap, leads are still stored and notified, with no acknowledgement. |
 
 Names avoid the prefixes Static Web Apps reserves (`APPSETTING_`, `AZURE_FUNCTION_`,
 `FUNCTIONS_`, `WEBSITE_`, `AzureWeb`, …). Missing required settings make every
@@ -93,8 +94,8 @@ Five fields and nothing else — every extra field costs conversions.
 
 | Field                          | Name       | Required | Cap | Server normalisation                                  |
 | ------------------------------ | ---------- | -------- | --- | ----------------------------------------------------- |
-| Name                           | `name`     | Yes      | 100 | one line                                              |
-| Business name                  | `business` | Yes      | 120 | one line                                              |
+| Name                           | `name`     | Yes      | 80  | one line; no URL, `http`, `www.`, `@`, or bare host   |
+| Business name                  | `business` | Yes      | 80  | one line; no URL, `http`, `www.`, `@`, or bare host   |
 | Email                          | `email`    | Yes      | 200 | one line, shape-checked, never verified               |
 | Website URL                    | `website`  | Yes      | 200 | `https://` added if missing; must be http(s) with a dotted host; canonical URL stored |
 | What's bothering you about it? | `note`     | No       | 300 | one line                                              |
@@ -114,16 +115,28 @@ line.
 3. Rate limit: the client address (`x-forwarded-for`) is hashed and counted per
    hour in the table; over the limit → `429`. No address → the limit is skipped
    and logged, so one missing header cannot lock the form for everyone.
-4. Write the lead to the table (partition `lead-YYYY-MM`, newest first).
-5. Send two emails in parallel: the notification to `MAIL_NOTIFY_TO` (reply-to
-   the visitor) and the acknowledgement to the visitor (reply-to
-   `MAIL_NOTIFY_TO`).
-6. `200 {"ok":true}` if the lead landed anywhere; `500` only if the table **and**
+4. Reserved test domain as the website (`example.com`, `.net`, `.org` and their
+   subdomains; the `.test`, `.example`, `.invalid`, `.localhost` TLDs) → store
+   the row with `spam: true`, `spamReason`, `status: 'spam'`, log `audit.spam`,
+   send **no** email, and answer exactly as a success. Nobody is notified, so
+   review them in Storage Browser with the filter `status eq 'spam'`.
+5. Write the lead to the table (partition `lead-YYYY-MM`, newest first).
+6. Take a slot in the global acknowledgement window (`ack`/`window` entity:
+   send times in the last rolling hour, written under its ETag; checked in
+   parallel with step 5). Full, unreadable, or still contended after three
+   writes → no acknowledgement; the notification says so and its subject
+   starts `Audit request, reply by hand`. This fails closed, unlike step 3.
+7. Send the notification to `MAIL_NOTIFY_TO` (reply-to the visitor) and, when
+   step 6 allowed it, the acknowledgement to the visitor (reply-to
+   `MAIL_NOTIFY_TO`), in parallel. The acknowledgement echoes only the name,
+   never the submitted website, so it carries no visitor text that could become a link.
+8. `200 {"ok":true}` if the lead landed anywhere; `500` only if the table **and**
    the notification both failed. A fetch submit (`Accept: application/json`)
    gets JSON; a plain submit gets a redirect or a small HTML page.
 
-Logs are structured JSON (`audit.received`, `audit.dropped`, `audit.store`,
-`audit.notify`, `audit.ack`, `audit.rate`, `audit.config`). They carry the
+Logs are structured JSON (`audit.received`, `audit.dropped`, `audit.spam`,
+`audit.store`, `audit.notify`, `audit.ack`, `audit.ack.budget`, `audit.rate`,
+`audit.config`, `audit.config.warning`). They carry the
 website hostname and a hash prefix, never a name or email. Logs need
 Application Insights enabled on the static web app to be visible.
 
@@ -170,8 +183,8 @@ web app's application settings.
      MAIL_FROM='DoNotReply@<domain>' \
      MAIL_NOTIFY_TO='jgarcia@viispartners.com'
    ```
-   `MAIL_TRANSPORT`, `LEADS_TABLE_NAME`, and `RATE_LIMIT_PER_HOUR` keep their
-   defaults unless there is a reason.
+   `MAIL_TRANSPORT`, `LEADS_TABLE_NAME`, `RATE_LIMIT_PER_HOUR`, and
+   `ACK_LIMIT_PER_HOUR` keep their defaults unless there is a reason.
 4. **Application Insights** on the static web app, so `audit.*` log lines are
    readable. Without it the function logs nowhere.
 5. Deploy (merge to `main`; the workflow builds `viis-site/api` as the managed
@@ -197,7 +210,9 @@ connection strings live in application settings. Rotate them there.
 - **Server-side validation** — zod at the API boundary; every field normalised
   to one line and capped; the website URL parsed and canonicalised; unknown
   fields never reach the schema.
-- **Rate limiting** — per hashed client address per hour, in the table.
+- **Rate limiting** — per hashed client address per hour, in the table, plus a
+  global rolling-hour cap on acknowledgement emails (`ACK_LIMIT_PER_HOUR`) so an
+  address-rotating bot cannot make the domain mail strangers at volume.
 - **Honeypot** evaluated server-side only; bots receive a success and nothing
   is stored or sent.
 - **No secrets in the client, none in the repo** — the API reads connection

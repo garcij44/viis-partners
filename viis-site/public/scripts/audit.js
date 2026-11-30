@@ -19,6 +19,10 @@ if (form) {
   const idleLabel = submitLabel ? submitLabel.textContent : '';
   const inputs = [...form.querySelectorAll('.input')];
   const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  // Same pattern as LINK_LIKE in api/src/lib/validate.ts: a name or business
+  // that a mail client could turn into a link.
+  const LINK_LIKE = /http|www\.|@|:\/\/|[\p{L}\p{N}-][.\u3002\uFF0E\uFF61]\p{L}{2,}|\d{1,3}(?:\.\d{1,3}){3}/iu;
+  const looksLikeLink = (value) => LINK_LIKE.test(value.replace(/\p{Cf}/gu, ''));
   const CONTACT = 'hello@viispartners.com';
 
   const setStatus = (message, tone) => {
@@ -56,6 +60,10 @@ if (form) {
       if (input.name === 'website') return 'Enter your website address.';
     }
     if (input.name === 'email' && value && !EMAIL.test(value)) return 'Enter a valid email address.';
+    if (input.name === 'name' && looksLikeLink(value)) return 'Enter just your name, with no web or email address.';
+    if (input.name === 'business' && looksLikeLink(value)) {
+      return 'Enter just the business name, with no web or email address.';
+    }
     return '';
   };
 

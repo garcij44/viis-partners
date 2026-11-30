@@ -18,8 +18,8 @@ export type LeadField = keyof Lead;
 export type FieldErrors = Partial<Record<LeadField, string>>;
 
 export const LIMITS: Readonly<Record<LeadField, number>> = {
-  name: 100,
-  business: 120,
+  name: 80,
+  business: 80,
   email: 200,
   website: 200,
   note: 300,
@@ -57,9 +57,37 @@ const tooLong = (max: number) => `Keep this under ${max} characters.`;
 const line = (max: number, emptyMessage: string) =>
   z.string().transform(oneLine).pipe(z.string().min(1, emptyMessage).max(max, tooLong(max)));
 
+/**
+ * Anything a mail client could turn into a link: a scheme, "http", "www.",
+ * "@", or a bare host such as "shop.example". The name is echoed in the
+ * acknowledgement, so a name that can become a link would let anyone send
+ * a link from our domain to an address they typed.
+ *
+ * WHY the bare-host rule: Gmail and Outlook auto-link "label.tld" with no
+ * scheme. It also catches an unspaced "Dr.Smith"; the message says how to
+ * fix it, and that cost is small next to what the rule prevents.
+ * WHY the extra dots: U+3002, U+FF0E and U+FF61 are read as dots in
+ * hostnames by browsers and some mail clients.
+ */
+const LINK_LIKE = /http|www\.|@|:\/\/|[\p{L}\p{N}-][.\u3002\uFF0E\uFF61]\p{L}{2,}|\d{1,3}(?:\.\d{1,3}){3}/iu;
+
+// WHY strip format characters first: a zero-width space or soft hyphen
+// ("exa\u00ADmple.com") hides a host from the pattern, and IDNA mapping
+// deletes those characters, so a linkifier can still see the host.
+const INVISIBLE = /\p{Cf}/gu;
+
+export const looksLikeLink = (value: string): boolean => LINK_LIKE.test(value.replace(INVISIBLE, ''));
+
+const plainLine = (max: number, emptyMessage: string, linkMessage: string) =>
+  line(max, emptyMessage).refine((value) => !looksLikeLink(value), linkMessage);
+
 export const LeadSchema = z.object({
-  name: line(LIMITS.name, 'Enter your name.'),
-  business: line(LIMITS.business, 'Enter your business name.'),
+  name: plainLine(LIMITS.name, 'Enter your name.', 'Enter just your name, with no web or email address.'),
+  business: plainLine(
+    LIMITS.business,
+    'Enter your business name.',
+    'Enter just the business name, with no web or email address.',
+  ),
   email: z
     .string()
     .transform(oneLine)

@@ -71,9 +71,9 @@ describe('POST /api/audit', () => {
   });
 
   it('flattens control characters so nothing submitted can break a header', async () => {
-    const { deps, response } = run(makeDeps(), formRequest({ ...validFields, business: 'Evil\r\nBcc: x@y.z' }));
+    const { deps, response } = run(makeDeps(), formRequest({ ...validFields, business: 'Evil\r\nBcc: attacker' }));
     assert.equal((await response).status, 200);
-    assert.equal(deps.store.leads[0]!.business, 'Evil Bcc: x@y.z');
+    assert.equal(deps.store.leads[0]!.business, 'Evil Bcc: attacker');
   });
 
   it('escapes submitted values in the HTML email', async () => {
