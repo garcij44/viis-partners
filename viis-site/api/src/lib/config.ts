@@ -90,6 +90,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   const warnings: string[] = [];
   const turnstileSecret = read(env, 'TURNSTILE_SECRET_KEY');
+  // WHY refuse rather than warn when mail is real: a test secret passes
+  // Cloudflare's dummy token from anyone, so the gate would be open while
+  // the form mails strangers. Failing every request (500, email fallback)
+  // is the safe side of a half-finished key swap.
+  if (isTestSecret(turnstileSecret) && mailTransport === 'acs') {
+    throw new ConfigError('TURNSTILE_SECRET_KEY is a Cloudflare test key but MAIL_TRANSPORT sends real mail. Set the production secret.');
+  }
   if (isTestSecret(turnstileSecret)) {
     warnings.push('TURNSTILE_SECRET_KEY is a Cloudflare test key, so the bot check proves nothing. Local use only.');
   }
