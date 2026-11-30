@@ -1,4 +1,5 @@
 import { HttpRequest, InvocationContext } from '@azure/functions';
+import { admitAck } from '../src/lib/ackBudget';
 import type { Config } from '../src/lib/config';
 import type { LeadRecord, LeadStore } from '../src/lib/leadLog';
 import type { Mailer, Message } from '../src/lib/mail';
@@ -7,8 +8,10 @@ import type { Deps } from '../src/functions/audit';
 export class MemoryStore implements LeadStore {
   leads: LeadRecord[] = [];
   counts = new Map<string, number>();
+  ackWindow: number[] = [];
   failSave = false;
   failRate = false;
+  failAck = false;
   async saveLead(lead: LeadRecord): Promise<void> {
     if (this.failSave) throw new Error('table unavailable');
     this.leads.push(lead);
@@ -18,6 +21,12 @@ export class MemoryStore implements LeadStore {
     const next = (this.counts.get(key) ?? 0) + 1;
     this.counts.set(key, next);
     return next;
+  }
+  async reserveAck(now: Date, cap: number): Promise<boolean> {
+    if (this.failAck) throw new Error('table unavailable');
+    const next = admitAck(this.ackWindow, now.getTime(), cap);
+    if (next) this.ackWindow = next;
+    return next !== null;
   }
 }
 
@@ -38,7 +47,9 @@ export const testConfig: Config = {
   mailFrom: 'audit@test.local',
   notifyTo: 'owner@test.local',
   ratePerHour: 5,
+  ackPerHour: 10,
   thanksPath: '/thanks/',
+  warnings: [],
 };
 
 export interface TestDeps extends Deps {

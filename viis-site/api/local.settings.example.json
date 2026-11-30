@@ -12,6 +12,7 @@
     "MAIL_FROM": "",
     "MAIL_NOTIFY_TO": "jgarcia@viispartners.com",
 
-    "RATE_LIMIT_PER_HOUR": "5"
+    "RATE_LIMIT_PER_HOUR": "5",
+    "ACK_LIMIT_PER_HOUR": "10"
   }
 }

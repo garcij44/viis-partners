@@ -37,10 +37,15 @@ const paragraphs = (lines: string[]): string =>
 const wrap = (body: string): string =>
   `<!doctype html><html lang="en"><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#121319">${body}</body></html>`;
 
+/**
+ * WHY no submitted website here: mail clients auto-link a bare host, and
+ * the visitor's address is whatever the form was given. The acknowledgement
+ * carries only the name, which validateLead has already proven link-free.
+ */
 export function ackMessage(lead: LeadRecord, replyTo: string): Message {
   const lines = [
     `Hi ${lead.name},`,
-    `Your request for a free audit of ${hostOf(lead.website)} is in.`,
+    'Your request for a free audit of your site is in.',
     `Here is what happens next. We run the ${AUDIT_POINT_COUNT}-point check across your site, the foundation under it (DNS, domain, and email authentication), search, and risk. Then we write it up and send you the report within three business days. No obligation, and the report is yours whether or not we work together.`,
     'We do all of this from the outside, using nothing but your domain. We never need access to your systems. A few things can only be checked from the inside, and the report tells you exactly which ones.',
     'If anything is urgent before then, reply to this email.',
@@ -63,7 +68,18 @@ export function sourceLine(lead: LeadRecord): string {
   return parts.join(', ');
 }
 
-export function notifyMessage(lead: LeadRecord, to: string): Message {
+/** Why the visitor got no acknowledgement, when they did not. */
+export type AckHold = 'capped' | 'unavailable';
+
+export function ackHoldNote(hold: AckHold, cap: number): string {
+  const cause =
+    hold === 'capped'
+      ? `The cap of ${cap} acknowledgements per hour was reached.`
+      : 'The acknowledgement counter in the lead table could not be checked.';
+  return `No acknowledgement was sent. ${cause} Reply to them by hand.`;
+}
+
+export function notifyMessage(lead: LeadRecord, to: string, holdNote?: string): Message {
   const rows: Array<[string, string]> = [
     ['Name', lead.name],
     ['Business', lead.business],
@@ -73,15 +89,18 @@ export function notifyMessage(lead: LeadRecord, to: string): Message {
     ['Source', sourceLine(lead)],
     ['Received', lead.receivedAt],
   ];
-  const text = ['New audit request', '', ...rows.map(([k, v]) => `${k}: ${v}`), '', 'Reply to this email to answer them directly.'].join('\n');
+  const leadIn = holdNote ? [holdNote, ''] : [];
+  const text = ['New audit request', '', ...leadIn, ...rows.map(([k, v]) => `${k}: ${v}`), '', 'Reply to this email to answer them directly.'].join('\n');
   const table = rows
     .map(([k, v]) => `<tr><th align="left" style="padding:4px 12px 4px 0">${k}</th><td>${escapeHtml(v)}</td></tr>`)
     .join('');
   return {
     to,
     replyTo: lead.email,
-    subject: `Audit request: ${lead.business} (${hostOf(lead.website)})`,
+    subject: `${holdNote ? 'Audit request, reply by hand' : 'Audit request'}: ${lead.business} (${hostOf(lead.website)})`,
     text,
-    html: wrap(`<h1 style="font-size:18px">New audit request</h1><table>${table}</table><p>Reply to this email to answer them directly.</p>`),
+    html: wrap(
+      `<h1 style="font-size:18px">New audit request</h1>${holdNote ? `<p><strong>${escapeHtml(holdNote)}</strong></p>` : ''}<table>${table}</table><p>Reply to this email to answer them directly.</p>`,
+    ),
   };
 }

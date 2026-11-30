@@ -2,10 +2,13 @@
  * POST /api/audit — the free site audit request.
  *
  * Order of operations, and why: honeypot first (bots get a success and
- * nothing else happens), validation, rate limit, then the lead is written
- * to the table before any email is attempted, because the log is the
- * record and email is the notification. The visitor sees success if the
- * lead landed anywhere; a 500 only when it landed nowhere.
+ * nothing else happens), validation, rate limit, then certain spam (a
+ * reserved test domain) is stored flagged and answered as a success with
+ * no email. A real lead is written to the table before any email is
+ * attempted, because the log is the record and email is the notification.
+ * The acknowledgement goes out only while the global hourly budget allows;
+ * the owner is always notified. The visitor sees success if the lead
+ * landed anywhere; a 500 only when it landed nowhere.
  */
 import { app, type HttpRequest, type HttpResponseInit, type InvocationContext } from '@azure/functions';
 import { loadConfig, type Config } from '../lib/config';
@@ -14,7 +17,8 @@ import { attempt, logError, logEvent } from '../lib/logging';
 import { AcsMailer, LogMailer, type Mailer } from '../lib/mail';
 import { clientIp, hashIp, hourBucket, readForm, UNKNOWN_IP } from '../lib/request';
 import { CONTACT, failure, invalid, RATE_LIMITED, SERVER_ERROR, success, wantsJson } from '../lib/respond';
-import { ackMessage, hostOf, notifyMessage } from '../lib/templates';
+import { spamReasonOf, type SpamReason } from '../lib/spam';
+import { ackHoldNote, ackMessage, hostOf, notifyMessage, type AckHold } from '../lib/templates';
 import { fieldsFrom, isHoneypotTripped, oneLine, sourceFrom, validateLead, type Lead, type LeadSource } from '../lib/validate';
 
 export interface Deps {
@@ -52,20 +56,48 @@ interface Submission {
   ip: string;
 }
 
-async function capture(deps: Deps, context: InvocationContext, submission: Submission, request: HttpRequest): Promise<Outcome> {
+function recordOf(deps: Deps, submission: Submission, request: HttpRequest): LeadRecord {
   const { lead, source, ip } = submission;
-  const record: LeadRecord = {
+  return {
     ...lead,
     ...source,
     receivedAt: deps.now().toISOString(),
     ipHash: hashIp(ip),
     userAgent: oneLine(request.headers.get('user-agent') ?? '').slice(0, 200),
   };
+}
+
+/** Stored for the record, never mailed. The caller answers with a plain success. */
+async function quarantine(deps: Deps, context: InvocationContext, record: LeadRecord, reason: SpamReason): Promise<void> {
+  const saved = await attempt(context, 'audit.store', () => deps.store.saveLead({ ...record, spamReason: reason }));
+  logEvent(context, 'audit.spam', { reason, host: hostOf(record.website), saved, ipHash: record.ipHash.slice(0, 12) });
+}
+
+/** Null when the acknowledgement may go out; otherwise why it is held. */
+async function ackHold(deps: Deps, context: InvocationContext): Promise<AckHold | null> {
+  try {
+    return (await deps.store.reserveAck(deps.now(), deps.config.ackPerHour)) ? null : 'capped';
+  } catch (error: unknown) {
+    // WHY fail closed, unlike the per-address limit: a held acknowledgement
+    // costs one reply by hand; an unmetered one risks the sending domain.
+    logError(context, 'audit.ack.budget', error);
+    return 'unavailable';
+  }
+}
+
+async function capture(deps: Deps, context: InvocationContext, record: LeadRecord): Promise<Outcome> {
   const log = (line: string): void => context.log(line);
-  const saved = await attempt(context, 'audit.store', () => deps.store.saveLead(record));
+  // WHY in parallel: both hit the table. When it is down, the notification
+  // (then the lead's only record) waits for one round of retries, not two.
+  const [saved, hold] = await Promise.all([
+    attempt(context, 'audit.store', () => deps.store.saveLead(record)),
+    ackHold(deps, context),
+  ]);
+  const holdNote = hold ? ackHoldNote(hold, deps.config.ackPerHour) : undefined;
+  const notify = notifyMessage(record, deps.config.notifyTo, holdNote);
   const [notified, acknowledged] = await Promise.all([
-    attempt(context, 'audit.notify', () => deps.mailer.send(notifyMessage(record, deps.config.notifyTo), log)),
-    attempt(context, 'audit.ack', () => deps.mailer.send(ackMessage(record, deps.config.notifyTo), log)),
+    attempt(context, 'audit.notify', () => deps.mailer.send(notify, log)),
+    hold ? false : attempt(context, 'audit.ack', () => deps.mailer.send(ackMessage(record, deps.config.notifyTo), log)),
   ]);
   logEvent(context, 'audit.received', {
     host: hostOf(record.website),
@@ -73,6 +105,7 @@ async function capture(deps: Deps, context: InvocationContext, submission: Submi
     saved,
     notified,
     acknowledged,
+    ackHeld: hold,
     ipHash: record.ipHash.slice(0, 12),
   });
   return { saved, notified };
@@ -88,6 +121,7 @@ export function createHandler(getDeps: () => Deps) {
       logError(context, 'audit.config', error);
       return failure(asJson, 500, SERVER_ERROR);
     }
+    for (const warning of deps.config.warnings) logEvent(context, 'audit.config.warning', { warning });
     const form = await readForm(request);
     if (!form) return failure(asJson, 400, `The form could not be read. Try again, or email ${CONTACT}.`);
     if (isHoneypotTripped(form)) {
@@ -100,7 +134,13 @@ export function createHandler(getDeps: () => Deps) {
     if (await overLimit(deps, context, ip)) return failure(asJson, 429, RATE_LIMITED);
     const { source, dropped } = sourceFrom(form);
     if (dropped.length > 0) logEvent(context, 'audit.source.dropped', { tags: dropped });
-    const outcome = await capture(deps, context, { lead: result.lead, source, ip }, request);
+    const record = recordOf(deps, { lead: result.lead, source, ip }, request);
+    const spam = spamReasonOf(result.lead);
+    if (spam) {
+      await quarantine(deps, context, record, spam);
+      return success(asJson, deps.config.thanksPath);
+    }
+    const outcome = await capture(deps, context, record);
     if (!outcome.saved && !outcome.notified) return failure(asJson, 500, SERVER_ERROR);
     return success(asJson, deps.config.thanksPath);
   };
