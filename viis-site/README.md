@@ -224,7 +224,9 @@ mode **Managed**, hostnames `viispartners.com` and `www.viispartners.com` only
 
 Change both together. A production site key with a test secret, or the reverse,
 rejects every visitor (fail closed; `audit.blocked` with
-`rejected:invalid-input-response`). The action name, `audit_form`, is set in
+`rejected:invalid-input-response`). A test secret alongside real mail
+(`MAIL_TRANSPORT` `acs`) is refused outright as a configuration error (`500`,
+`audit.config`), because a test secret would let any bot through. The action name, `audit_form`, is set in
 `src/data/turnstile.ts` and checked in `api/src/lib/turnstile.ts`; a test keeps
 them equal. Pull-request staging URLs are not on the widget's hostname list, so
 the form refuses submissions there by design.

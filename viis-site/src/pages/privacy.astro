@@ -80,7 +80,10 @@ const gaId = 'G-MHQNGNC9YY';
 					than 60 characters, is dropped. A request with no tag is recorded as direct.
 				</p>
 				<p>
-					The form uses Cloudflare Turnstile to block bots.
+					The form uses Cloudflare Turnstile to block bots. Its check loads from Cloudflare with the
+					page, so Cloudflare receives your network address and details of your browser, and when
+					you send the form our server sends Cloudflare the check's token and your network address
+					to confirm it. Cloudflare never receives what you type into the form.
 				</p>
 				<p>
 					The form also carries a hidden checkbox that a person never sees. Automated submissions
@@ -99,7 +102,7 @@ const gaId = 'G-MHQNGNC9YY';
 				<h2>Where it is stored</h2>
 				<p>
 					Requests are written to a table in a Microsoft Azure storage account that belongs to
-					VIIS, in Azure's East US 2 region. The two emails are sent through Azure Communication
+					VIIS, in Azure's East US 2 region. Emails about a request are sent through Azure Communication
 					Services from the same account. Apart from the Cloudflare Turnstile check, no third-party
 					form tool, mailing service, or marketing platform sits in that path.
 				</p>
@@ -159,7 +162,7 @@ const gaId = 'G-MHQNGNC9YY';
 				<ul>
 					<li>We do not sell, rent, trade, or share your details with anyone.</li>
 					<li>Submitting the form does not add you to any mailing list. A request gets a confirmation and a reply, and that is all.</li>
-					<li>We do not embed social media, advertising pixels, chat widgets, or any third-party script other than Google Analytics.</li>
+					<li>We do not embed social media, advertising pixels, chat widgets, or any third-party script other than Google Analytics and, on pages with the audit form, Cloudflare Turnstile.</li>
 					<li>We do not collect anything through the form beyond what this page describes.</li>
 				</ul>
 

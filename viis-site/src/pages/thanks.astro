@@ -1,10 +1,15 @@
 ---
 /**
- * Confirmation page for the no-JavaScript submit path.
+ * Confirmation page for a navigation submit: the function answers an
+ * accepted plain POST with a 303 here. With JS on, the audit form confirms
+ * inline and never navigates here. Since Turnstile (which needs JS), a
+ * no-JS submit is refused before it can arrive, so this page is mostly a
+ * fallback for a browser where the enhancement script failed to run.
  *
- * With JS on, the audit form confirms inline and never navigates here. With
- * JS off the browser performs a real POST to /api/audit and the function
- * answers with a 303 to this page.
+ * WHY no promise of an email: the acknowledgement can be held back by the
+ * hourly cap, so the copy has to be true either way. The contact line
+ * replaces the old "reply to that email" route (brief: hello@ in every
+ * message a visitor sees).
  */
 import '../styles/system.css';
 import Layout from '../layouts/Layout.astro';
@@ -27,6 +32,11 @@ import Button from '../components/Button.astro';
 			<Eyebrow class="kicker">Received</Eyebrow>
 			<h1 id="thanks-heading" class="headline">Your audit request is in.</h1>
 			<p class="t-lead fg-2 measure sub">Thanks. We'll be in touch within three business days.</p>
+			<p class="fg-2 measure contact">
+				If anything is urgent, email <a class="link" href="mailto:hello@viispartners.com"
+					>hello@viispartners.com</a
+				>.
+			</p>
 			<div class="actions">
 				<Button href="/" variant="secondary">Back to the site</Button>
 			</div>
@@ -47,6 +57,10 @@ import Button from '../components/Button.astro';
 
 	.sub {
 		margin-top: var(--sp-5);
+	}
+
+	.contact {
+		margin-top: var(--sp-4);
 	}
 
 	.actions {

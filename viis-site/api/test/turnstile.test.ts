@@ -185,6 +185,18 @@ describe('TURNSTILE_SECRET_KEY', () => {
     assert.match(config.warnings[0]!, /test key/);
     assert.ok(!config.warnings[0]!.includes('1x0000'));
   });
+  it('refuses a test secret when real mail is configured', () =>
+    assert.throws(
+      () =>
+        loadConfig({
+          ...base,
+          MAIL_TRANSPORT: 'acs',
+          MAIL_CONNECTION_STRING: 'endpoint=https://x/;accesskey=y',
+          MAIL_FROM: 'DoNotReply@x',
+          TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA',
+        }),
+      (error: unknown) => error instanceof ConfigError && /test key/.test(error.message) && !error.message.includes('1x0000'),
+    ));
   it('does not warn for a production-shaped secret', () =>
     assert.deepEqual(loadConfig({ ...base, TURNSTILE_SECRET_KEY: SECRET }).warnings, []));
 });

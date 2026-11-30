@@ -12,7 +12,7 @@ import type { FieldErrors } from './validate';
 // names the public address; the notify inbox is internal routing.
 export const CONTACT = 'hello@viispartners.com';
 export const SERVER_ERROR = `Something went wrong on our side. Email ${CONTACT} and we will run the audit from there.`;
-export const NOT_VERIFIED = `We could not confirm this request came from a person. Reload the page and try again, or email ${CONTACT}.`;
+export const NOT_VERIFIED = `We could not confirm this request came from a person. Try again in a moment, or email ${CONTACT}.`;
 export const RATE_LIMITED = `Too many requests from this connection. Try again in an hour, or email ${CONTACT}.`;
 
 const SECURITY_HEADERS: Record<string, string> = {

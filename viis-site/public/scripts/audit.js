@@ -181,7 +181,14 @@ if (form) {
       return;
     }
     if (!turnstileToken()) {
-      setStatusWithFallback('The bot check has not finished. Wait a moment and send again.');
+      // WHY two messages: with no loader there is nothing to wait for (a
+      // blocker or filter stopped it); with one, the check is either still
+      // running or showing a checkbox that needs a tick.
+      setStatusWithFallback(
+        window.turnstile
+          ? 'The bot check above has not finished. If it shows a checkbox, tick it, then send again.'
+          : 'The bot check did not load, often because of a content blocker.',
+      );
       return;
     }
     setBusy(true);
@@ -201,7 +208,7 @@ if (form) {
         applyServerErrors(result.errors);
         setStatus('Check the fields marked above.', 'error');
       } else if (result.kind === 'unverified') {
-        setStatusWithFallback('We could not confirm this request came from a person. Try again.');
+        setStatusWithFallback('We could not confirm this request came from a person. Try again in a moment.');
       } else {
         setStatus(result.message || 'Too many requests. Try again in an hour.', 'error');
       }

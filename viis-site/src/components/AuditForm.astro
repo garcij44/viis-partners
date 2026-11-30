@@ -90,8 +90,9 @@ const fields: Field[] = [
   <noscript>
     <p class="t-small fg-2">
       This form needs JavaScript for its bot check. Without it, email <a
-        href="mailto:hello@viispartners.com">hello@viispartners.com</a> and we will run the audit from
-      there.
+        class="link"
+        href="mailto:hello@viispartners.com">hello@viispartners.com</a
+      > and we will run the audit from there.
     </p>
   </noscript>
 
@@ -111,9 +112,9 @@ const fields: Field[] = [
 <!-- Enhancement served as a static, same-origin module so the strict CSP
      (script-src 'self') allows it with no hash or nonce. -->
 <script is:inline type="module" src="/scripts/audit.js"></script>
-<!-- Cloudflare's loader, never self-hosted or cached (Cloudflare requires it
-     be loaded from its own origin). Allowed by script-src and frame-src
-     https://challenges.cloudflare.com in staticwebapp.config.json. -->
+{/* Cloudflare's loader, never self-hosted or cached (Cloudflare requires it
+    be loaded from its own origin). Allowed by script-src and frame-src
+    https://challenges.cloudflare.com in staticwebapp.config.json. */}
 <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 
 <style>
