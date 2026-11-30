@@ -18,6 +18,12 @@
  * Updated 2026-09-23 with the business mailing address, a USPS box with
  * street addressing. It appears here only; see the structured-data note in
  * Layout.astro for why it stays out of the ProfessionalService node.
+ *
+ * Updated 2026-11-30 for the bot defences: Cloudflare Turnstile on the form
+ * (api/src/lib/turnstile.ts), reserved-domain submissions kept as spam with
+ * the email hashed (api/src/lib/spam.ts), and the confirmation email, which
+ * now carries nothing the visitor typed and can be held back by an hourly
+ * cap (api/src/lib/ackBudget.ts).
  */
 import '../styles/system.css';
 import Layout from '../layouts/Layout.astro';
@@ -26,7 +32,7 @@ import SiteFooter from '../components/SiteFooter.astro';
 import Section from '../components/Section.astro';
 import Eyebrow from '../components/Eyebrow.astro';
 
-const updated = 'September 23, 2026';
+const updated = 'November 30, 2026';
 const gaId = 'G-MHQNGNC9YY';
 ---
 
@@ -74,21 +80,28 @@ const gaId = 'G-MHQNGNC9YY';
 					than 60 characters, is dropped. A request with no tag is recorded as direct.
 				</p>
 				<p>
-					The form carries a hidden checkbox that a person never sees. Automated submissions that
-					tick it are discarded without being stored.
+					The form uses Cloudflare Turnstile to block bots.
 				</p>
 				<p>
-					Two emails go out when a request is accepted: a confirmation to the address you gave,
-					and a notification to us. The confirmation contains what you typed and nothing else; the
-					notification adds the campaign tag, if there was one.
+					The form also carries a hidden checkbox that a person never sees. Automated submissions
+					that tick it are discarded without being stored. A request that gives a reserved test
+					address such as example.com as its website is treated as automated too: it is kept only
+					as a spam record, with the email address replaced by the same kind of hash as the network
+					address, and no email is sent.
+				</p>
+				<p>
+					When a request is accepted, we get a notification with what you typed and the campaign
+					tag, if there was one. You get a short confirmation that contains nothing you typed. If
+					an unusual number of requests arrives within an hour, the confirmation is held back and
+					we reply to you by hand instead.
 				</p>
 
 				<h2>Where it is stored</h2>
 				<p>
 					Requests are written to a table in a Microsoft Azure storage account that belongs to
 					VIIS, in Azure's East US 2 region. The two emails are sent through Azure Communication
-					Services from the same account. No third-party form tool, mailing service, or marketing
-					platform sits in that path.
+					Services from the same account. Apart from the Cloudflare Turnstile check, no third-party
+					form tool, mailing service, or marketing platform sits in that path.
 				</p>
 				<p>
 					The hosting platform, Azure Static Web Apps, keeps its own standard operational logs. Our

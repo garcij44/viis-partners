@@ -50,7 +50,8 @@ Environment variables, or `az staticwebapp appsettings set`).
 | `MAIL_NOTIFY_TO`                 | No       | Where new-lead notifications go. Default `jgarcia@viispartners.com`.                         |
 | `MAIL_TRANSPORT`                 | No       | `acs` (default) or `log`. `log` writes emails to the function log instead of sending; local use only. |
 | `RATE_LIMIT_PER_HOUR`            | No       | Submissions accepted per client address per hour. Default `5`.                               |
-| `ACK_LIMIT_PER_HOUR`             | No       | Acknowledgement emails sent across all visitors in any rolling hour. Default `10`, max `1000`; an unusable value falls back to `10` and logs `audit.config.warning`. Over the cap, leads are still stored and notified, with no acknowledgement. |
+| `ACK_LIMIT_PER_HOUR`             | No       | Acknowledgement emails sent across all visitors in any rolling hour. Default `3`, max `1000`; an unusable value falls back to `3` and logs `audit.config.warning`. Over the cap, leads are still stored and notified, with no acknowledgement. |
+| `TURNSTILE_SECRET_KEY`           | Yes      | The Cloudflare Turnstile widget's secret key. Lives only here: never in the repo, never logged. Locally, Cloudflare's test secret (see `api/local.settings.example.json`), which logs `audit.config.warning`. |
 
 Names avoid the prefixes Static Web Apps reserves (`APPSETTING_`, `AZURE_FUNCTION_`,
 `FUNCTIONS_`, `WEBSITE_`, `AzureWeb`, …). Missing required settings make every
@@ -76,21 +77,26 @@ Unset, the build ships no analytics script and no verification tag. Set them in 
 The audit form is the primary conversion point (brief §2.8). Three layers,
 degrading safely:
 
-1. **No JavaScript** — a plain `<form method="post" action="/api/audit">`. Native
-   validation applies; the function answers with a `303` to `/thanks/`.
+1. **Markup** — a plain `<form method="post" action="/api/audit">` with a
+   Cloudflare Turnstile widget. Turnstile needs JavaScript, so with JS off no
+   token is sent and the function refuses the request (`403`, a small HTML page
+   naming hello@viispartners.com). A `<noscript>` line in the form says so up
+   front. This is the accepted cost of failing closed.
 2. **Enhancement** — [`public/scripts/audit.js`](./public/scripts/audit.js), a
    static same-origin module (the CSP allows it with no hash or nonce), adds
    inline validation and inline states. It sets `form.noValidate` at runtime so
-   its inline errors own the presentation instead of browser bubbles; with JS
-   off, native validation remains the only guard. It never gates on a bot
-   heuristic — an earlier form on this site discarded real leads behind a fake
-   confirmation.
+   its inline errors own the presentation instead of browser bubbles. It waits
+   for Turnstile's token before sending and resets the widget after any refused
+   submit (tokens are single-use). It never judges a visitor itself, and every
+   refusal is shown with the email fallback. An earlier form on this site
+   discarded real leads behind a fake confirmation.
 3. **Backend** — [`api/`](./api), a managed Azure Function on the Static Web
-   App, same origin, no third party in the lead path.
+   App, same origin. Cloudflare's siteverify is the only third party it calls.
 
 ### Field contract
 
-Five fields and nothing else — every extra field costs conversions.
+Five fields and nothing else — every extra field costs conversions. Turnstile
+adds `cf-turnstile-response`, a hidden token the visitor never sees.
 
 | Field                          | Name       | Required | Cap | Server normalisation                                  |
 | ------------------------------ | ---------- | -------- | --- | ----------------------------------------------------- |
@@ -110,31 +116,42 @@ line.
 
 `POST /api/audit`, in this order:
 
-1. Read the form body. Honeypot ticked → log `audit.dropped`, respond success.
-2. Validate with zod; on failure `400` with one message per field.
-3. Rate limit: the client address (`x-forwarded-for`) is hashed and counted per
+1. Read the form body, then verify the Turnstile token with Cloudflare's
+   siteverify (8-second timeout): `success` must be true, `hostname` must be
+   `viispartners.com` or `www.viispartners.com`, and `action` must be
+   `audit_form`. Anything else (no token, a rejection, a timeout, an
+   unparseable reply) → log `audit.blocked` with the reason, `403` with a plain
+   message naming hello@viispartners.com, nothing stored, nothing sent. With
+   one of Cloudflare's test secrets the hostname and action checks are skipped,
+   because Cloudflare answers those with `example.com` and no action.
+2. Honeypot ticked → log `audit.dropped`, respond success.
+3. Validate with zod; on failure `400` with one message per field.
+4. Rate limit: the client address (`x-forwarded-for`) is hashed and counted per
    hour in the table; over the limit → `429`. No address → the limit is skipped
    and logged, so one missing header cannot lock the form for everyone.
-4. Reserved test domain as the website (`example.com`, `.net`, `.org` and their
+5. Reserved test domain as the website (`example.com`, `.net`, `.org` and their
    subdomains; the `.test`, `.example`, `.invalid`, `.localhost` TLDs) → store
-   the row with `spam: true`, `spamReason`, `status: 'spam'`, log `audit.spam`,
+   the row with `spam: true`, `spamReason`, `status: 'spam'`, and `emailHash`
+   in place of the email (the address belongs to a stranger the bot typed in;
+   hashed like the IP), log `audit.spam`,
    send **no** email, and answer exactly as a success. Nobody is notified, so
    review them in Storage Browser with the filter `status eq 'spam'`.
-5. Write the lead to the table (partition `lead-YYYY-MM`, newest first).
-6. Take a slot in the global acknowledgement window (`ack`/`window` entity:
+6. Write the lead to the table (partition `lead-YYYY-MM`, newest first).
+7. Take a slot in the global acknowledgement window (`ack`/`window` entity:
    send times in the last rolling hour, written under its ETag; checked in
-   parallel with step 5). Full, unreadable, or still contended after three
+   parallel with step 6). Full, unreadable, or still contended after three
    writes → no acknowledgement; the notification says so and its subject
-   starts `Audit request, reply by hand`. This fails closed, unlike step 3.
-7. Send the notification to `MAIL_NOTIFY_TO` (reply-to the visitor) and, when
-   step 6 allowed it, the acknowledgement to the visitor (reply-to
-   `MAIL_NOTIFY_TO`), in parallel. The acknowledgement echoes only the name,
-   never the submitted website, so it carries no visitor text that could become a link.
-8. `200 {"ok":true}` if the lead landed anywhere; `500` only if the table **and**
+   starts `Audit request, reply by hand`. This fails closed, unlike step 4.
+8. Send the notification to `MAIL_NOTIFY_TO` (reply-to the visitor) and, when
+   step 7 allowed it, the acknowledgement to the visitor (reply-to
+   `MAIL_NOTIFY_TO`), in parallel. The acknowledgement is fixed text ("Hi
+   there,"): nothing submitted appears in it, so nobody can put their own words
+   or links in mail from our domain.
+9. `200 {"ok":true}` if the lead landed anywhere; `500` only if the table **and**
    the notification both failed. A fetch submit (`Accept: application/json`)
    gets JSON; a plain submit gets a redirect or a small HTML page.
 
-Logs are structured JSON (`audit.received`, `audit.dropped`, `audit.spam`,
+Logs are structured JSON (`audit.blocked`, `audit.turnstile`, `audit.received`, `audit.dropped`, `audit.spam`,
 `audit.store`, `audit.notify`, `audit.ack`, `audit.ack.budget`, `audit.rate`,
 `audit.config`, `audit.config.warning`). They carry the
 website hostname and a hash prefix, never a name or email. Logs need
@@ -159,7 +176,7 @@ in-memory fakes and needs no emulator.
 
 ## Configure the form for production
 
-Three Azure resources and seven settings. Nothing in this repo contains a
+Three Azure resources, one Cloudflare Turnstile widget, and eight settings. Nothing in this repo contains a
 credential; every value below is created in Azure and pasted into the static
 web app's application settings.
 
@@ -183,6 +200,8 @@ web app's application settings.
      MAIL_FROM='DoNotReply@<domain>' \
      MAIL_NOTIFY_TO='jgarcia@viispartners.com'
    ```
+   `TURNSTILE_SECRET_KEY` is set on its own, in the portal, so it never lands in
+   shell history; see "Cloudflare Turnstile" below.
    `MAIL_TRANSPORT`, `LEADS_TABLE_NAME`, `RATE_LIMIT_PER_HOUR`, and
    `ACK_LIMIT_PER_HOUR` keep their defaults unless there is a reason.
 4. **Application Insights** on the static web app, so `audit.*` log lines are
@@ -191,6 +210,24 @@ web app's application settings.
    API on Node 22) and submit the form once. Confirm: a row in the `leads`
    table, a notification in the inbox, an acknowledgement at the address you
    submitted.
+
+### Cloudflare Turnstile
+
+The widget is created in the Cloudflare dashboard (Turnstile → Add widget):
+mode **Managed**, hostnames `viispartners.com` and `www.viispartners.com` only
+(no `localhost`; development uses Cloudflare's test key automatically).
+
+| Key        | Public? | Where it goes |
+| ---------- | ------- | ------------- |
+| Site key   | Yes     | `TURNSTILE_SITE_KEY` in [`src/data/turnstile.ts`](./src/data/turnstile.ts), committed. |
+| Secret key | No      | `TURNSTILE_SECRET_KEY` application setting on `swa-viis-site`. Nowhere else. |
+
+Change both together. A production site key with a test secret, or the reverse,
+rejects every visitor (fail closed; `audit.blocked` with
+`rejected:invalid-input-response`). The action name, `audit_form`, is set in
+`src/data/turnstile.ts` and checked in `api/src/lib/turnstile.ts`; a test keeps
+them equal. Pull-request staging URLs are not on the widget's hostname list, so
+the form refuses submissions there by design.
 
 Managed functions cannot use managed identity or Key Vault references, so the
 connection strings live in application settings. Rotate them there.
@@ -203,7 +240,9 @@ connection strings live in application settings. Rotate them there.
   applied by Azure SWA to every page response: `default-src 'self'`, no
   `'unsafe-inline'` for script or style (every asset is an external same-origin
   file), `connect-src 'self'`, `form-action 'self'`, `frame-ancestors 'none'`,
-  `object-src 'none'`, `upgrade-insecure-requests`; HSTS, `nosniff`,
+  `object-src 'none'`, `upgrade-insecure-requests`. The one outside origin for
+  scripts and frames is `https://challenges.cloudflare.com` (Turnstile), plus
+  Google Analytics where enabled; HSTS, `nosniff`,
   `X-Frame-Options: DENY`, a strict `Referrer-Policy`, a restrictive
   `Permissions-Policy`, COOP and CORP `same-origin`. Global headers do not
   apply to API responses, so the function sets its own on every response.
@@ -213,6 +252,8 @@ connection strings live in application settings. Rotate them there.
 - **Rate limiting** — per hashed client address per hour, in the table, plus a
   global rolling-hour cap on acknowledgement emails (`ACK_LIMIT_PER_HOUR`) so an
   address-rotating bot cannot make the domain mail strangers at volume.
+- **Cloudflare Turnstile** verified server-side before anything else runs:
+  success, hostname, and action. Fails closed.
 - **Honeypot** evaluated server-side only; bots receive a success and nothing
   is stored or sent.
 - **No secrets in the client, none in the repo** — the API reads connection
@@ -220,8 +261,9 @@ connection strings live in application settings. Rotate them there.
 - **No PII in logs** — hostnames and hash prefixes only.
 - **Output encoding** — every submitted value is HTML-escaped before it appears
   in an email or an HTML response.
-- **No third party in the lead path** — storage and mail are Azure services in
-  the same subscription.
+- **One third party in the lead path, and it never sees the lead** — storage
+  and mail are Azure services in the same subscription. Cloudflare's siteverify
+  receives only the token, the secret, and the visitor's address.
 
 ### CSP note
 

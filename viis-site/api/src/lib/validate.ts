@@ -59,9 +59,10 @@ const line = (max: number, emptyMessage: string) =>
 
 /**
  * Anything a mail client could turn into a link: a scheme, "http", "www.",
- * "@", or a bare host such as "shop.example". The name is echoed in the
- * acknowledgement, so a name that can become a link would let anyone send
- * a link from our domain to an address they typed.
+ * "@", or a bare host such as "shop.example". Neither field reaches the
+ * visitor's acknowledgement any more, but both reach the owner's
+ * notification (the business is in its subject), and a link there is one
+ * careless click from a phishing page.
  *
  * WHY the bare-host rule: Gmail and Outlook auto-link "label.tld" with no
  * scheme. It also catches an unspaced "Dr.Smith"; the message says how to

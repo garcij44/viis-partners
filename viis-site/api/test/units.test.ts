@@ -32,17 +32,21 @@ describe('window encoding', () => {
 });
 
 describe('loadConfig ACK_LIMIT_PER_HOUR', () => {
-  const base = { LEADS_TABLE_CONNECTION_STRING: 'UseDevelopmentStorage=true', MAIL_TRANSPORT: 'log' };
-  it('defaults to 10 with no warning', () => {
+  const base = {
+    LEADS_TABLE_CONNECTION_STRING: 'UseDevelopmentStorage=true',
+    MAIL_TRANSPORT: 'log',
+    TURNSTILE_SECRET_KEY: '0x4AAAAAAAnot-a-real-secret',
+  };
+  it('defaults to 3 with no warning', () => {
     const config = loadConfig(base);
-    assert.equal(config.ackPerHour, 10);
+    assert.equal(config.ackPerHour, 3);
     assert.deepEqual(config.warnings, []);
   });
   it('reads the setting', () => assert.equal(loadConfig({ ...base, ACK_LIMIT_PER_HOUR: ' 25 ' }).ackPerHour, 25));
   for (const bad of ['0', '-3', 'ten', '2.5', '10abc', '1001']) {
-    it(`falls back to 10 and warns on ${JSON.stringify(bad)} instead of failing every lead`, () => {
+    it(`falls back to 3 and warns on ${JSON.stringify(bad)} instead of failing every lead`, () => {
       const config = loadConfig({ ...base, ACK_LIMIT_PER_HOUR: bad });
-      assert.equal(config.ackPerHour, 10);
+      assert.equal(config.ackPerHour, 3);
       assert.match(config.warnings[0]!, /ACK_LIMIT_PER_HOUR/);
     });
   }

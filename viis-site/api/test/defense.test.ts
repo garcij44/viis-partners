@@ -33,8 +33,9 @@ describe('reserved test domains', () => {
       assert.equal(res.status, 200);
       assert.deepEqual(res.jsonBody, { ok: true });
       assert.equal(deps.mailer.sent.length, 0);
-      assert.equal(deps.store.leads.length, 1);
-      assert.equal(deps.store.leads[0]!.spamReason, 'reserved-domain');
+      assert.equal(deps.store.leads.length, 0);
+      assert.equal(deps.store.spam.length, 1);
+      assert.equal(deps.store.spam[0]!.spamReason, 'reserved-domain');
       assert.deepEqual(deps.store.ackWindow, [], 'spam must not spend the acknowledgement budget');
       const event = JSON.parse(lines.find((line) => line.includes('"audit.spam"'))!);
       assert.equal(event.reason, 'reserved-domain');
@@ -62,7 +63,8 @@ describe('reserved test domains', () => {
     it(`treats ${website} as a real lead`, async () => {
       const deps = makeDeps();
       assert.equal((await run(deps, formRequest({ ...validFields, website })).response).status, 200);
-      assert.equal(deps.store.leads[0]!.spamReason, undefined);
+      assert.equal(deps.store.spam.length, 0);
+      assert.equal(deps.store.leads.length, 1);
       assert.equal(deps.mailer.sent.length, 2);
     });
   }
@@ -111,12 +113,15 @@ describe('name and business', () => {
     }
   });
 
-  it('never puts the submitted website in the acknowledgement', async () => {
+  it('puts nothing submitted in the acknowledgement', async () => {
     const deps = makeDeps();
     await run(deps).response;
     const ack = deps.mailer.sent.find((m) => m.to === validFields.email)!;
-    assert.doesNotMatch(ack.text, /lovelacedental/);
-    assert.doesNotMatch(ack.html, /lovelacedental/);
+    assert.match(ack.text, /^Hi there,\n/);
+    for (const value of [validFields.name, 'Ada', validFields.business, 'lovelacedental', validFields.note]) {
+      assert.ok(!ack.text.includes(value), `ack text carries ${value}`);
+      assert.ok(!ack.html.includes(value), `ack html carries ${value}`);
+    }
   });
 });
 
@@ -132,12 +137,13 @@ describe('acknowledgement circuit breaker', () => {
     return { notify: sent.find((m) => m.to === OWNER)!, acked: sent.some((m) => m.to === validFields.email) };
   };
 
-  it('defaults to ten acknowledgements an hour across all addresses', async () => {
+  it('allows three acknowledgements an hour across all addresses by default', async () => {
     const deps = makeDeps();
-    for (let i = 0; i < 10; i += 1) assert.equal((await submitAt(deps, i, i)).acked, true);
-    const over = await submitAt(deps, 10, 10);
+    assert.equal(deps.config.ackPerHour, 3);
+    for (let i = 0; i < 3; i += 1) assert.equal((await submitAt(deps, i, i)).acked, true);
+    const over = await submitAt(deps, 3, 3);
     assert.equal(over.acked, false);
-    assert.equal(deps.store.leads.length, 11, 'the lead is logged even over the cap');
+    assert.equal(deps.store.leads.length, 4, 'the lead is logged even over the cap');
   });
 
   it('over the cap, notifies the owner and says the acknowledgement was held', async () => {

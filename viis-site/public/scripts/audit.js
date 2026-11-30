@@ -1,10 +1,11 @@
 // Progressive enhancement for the audit form. A static, same-origin module so
-// the strict CSP (script-src 'self') allows it with no hash or nonce. Without
-// it the form still submits as a plain POST and the function redirects.
+// the strict CSP (script-src 'self') allows it with no hash or nonce.
 //
-// SECURITY: everything here is usability. api/src/lib/validate.ts is the
-// boundary. This script never blocks a submission on a bot heuristic: an
-// earlier form on this site discarded real leads behind a fake confirmation.
+// SECURITY: everything here is usability. api/src/lib/validate.ts and
+// api/src/lib/turnstile.ts are the boundary. This script never judges a
+// visitor itself: an earlier form on this site discarded real leads behind a
+// fake confirmation. It only waits for Cloudflare's token, and every refusal
+// is shown, with the email fallback, never disguised.
 
 const form = document.querySelector('[data-audit-form]');
 
@@ -24,6 +25,23 @@ if (form) {
   const LINK_LIKE = /http|www\.|@|:\/\/|[\p{L}\p{N}-][.\u3002\uFF0E\uFF61]\p{L}{2,}|\d{1,3}(?:\.\d{1,3}){3}/iu;
   const looksLikeLink = (value) => LINK_LIKE.test(value.replace(/\p{Cf}/gu, ''));
   const CONTACT = 'hello@viispartners.com';
+  const widget = form.querySelector('.cf-turnstile');
+
+  const turnstileToken = () => {
+    const field = form.querySelector('[name="cf-turnstile-response"]');
+    return field ? field.value : '';
+  };
+
+  // WHY after every refused submit: a token is single-use, and the server
+  // verifies it before anything else, so even a 400 has spent it.
+  const resetTurnstile = () => {
+    if (!widget || !window.turnstile) return;
+    try {
+      window.turnstile.reset(widget);
+    } catch {
+      // The widget is gone or never rendered; the next submit reports it.
+    }
+  };
 
   const setStatus = (message, tone) => {
     if (!status) return;
@@ -101,15 +119,16 @@ if (form) {
 
   // The card keeps its shape; the invitation is replaced by the confirmation.
   const showSuccess = () => {
-    for (const el of form.querySelectorAll('.field, .actions, .note')) el.remove();
+    for (const el of form.querySelectorAll('.field, .turnstile, .actions, .note')) el.remove();
     const heading = document.createElement('p');
     heading.className = 't-heading';
     heading.textContent = 'Your request is in.';
     heading.setAttribute('tabindex', '-1');
     const body = document.createElement('p');
     body.className = 'fg-2';
-    body.textContent =
-      'A confirmation is on its way to your inbox. The report follows within three business days.';
+    // WHY no promise of an email: the acknowledgement can be held back by the
+    // hourly cap, and this line has to be true either way.
+    body.textContent = "Thanks. We'll be in touch within three business days.";
     form.append(heading, body);
     heading.focus();
   };
@@ -150,6 +169,7 @@ if (form) {
     }
     if (response.status === 400 && body && body.errors) return { kind: 'invalid', errors: body.errors };
     if (response.status === 429) return { kind: 'limited', message: body && body.message };
+    if (response.status === 403) return { kind: 'unverified' };
     if (!response.ok || !body || body.ok !== true) throw new Error(`Endpoint returned ${response.status}`);
     return { kind: 'ok' };
   };
@@ -158,6 +178,10 @@ if (form) {
     event.preventDefault();
     if (!validate()) {
       setStatus('Check the fields marked above.', 'error');
+      return;
+    }
+    if (!turnstileToken()) {
+      setStatusWithFallback('The bot check has not finished. Wait a moment and send again.');
       return;
     }
     setBusy(true);
@@ -172,14 +196,18 @@ if (form) {
         return;
       }
       setBusy(false);
+      resetTurnstile();
       if (result.kind === 'invalid') {
         applyServerErrors(result.errors);
         setStatus('Check the fields marked above.', 'error');
+      } else if (result.kind === 'unverified') {
+        setStatusWithFallback('We could not confirm this request came from a person. Try again.');
       } else {
         setStatus(result.message || 'Too many requests. Try again in an hour.', 'error');
       }
     } catch {
       setBusy(false);
+      resetTurnstile();
       setStatusWithFallback("Didn't send.");
     }
   });
