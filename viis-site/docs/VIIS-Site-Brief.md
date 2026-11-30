@@ -210,7 +210,7 @@ Its own section, styled like Canopy's Toolkit — this is the lead magnet and it
 
 **Delivery constraint — build this before promoting it.** The audit must be a templated, partly automated process with a fixed checklist and a report template. At 20 hours a week, an unbounded manual audit will consume the month if ten referrals convert. The automation is reusable across every future client, so it's delivery infrastructure, not overhead.
 
-**Speed to lead:** requests must trigger an immediate acknowledgement and notify Jadrin at once. Response inside the hour is the differentiator this whole positioning rests on.
+**Speed to lead:** a request gets its acknowledgement right away, up to an hourly cap (default 3) across all visitors, and notifies Jadrin at once. Past the cap Jadrin is still notified and replies by hand. Response inside the hour is the differentiator this whole positioning rests on.
 
 ### 9 — FAQ
 
@@ -256,7 +256,7 @@ Later additions once the four are live: San Antonio local landing pages, and com
 - **Structured data:** `LocalBusiness` / `ProfessionalService` with San Antonio address and service area, plus `FAQPage` on the FAQ.
 - **Meta:** unique title and description per page, Open Graph and Twitter cards, `sitemap.xml`, `robots.txt`, canonical URLs.
 - **Analytics:** GA4 plus Search Console, and conversion tracking on the audit form. VIIS's own site must demonstrate the tracking it sells.
-- **Form handling:** Azure Function or Power Automate endpoint → lead log → immediate autoresponder → notification to Jadrin. Honeypot field for spam; no CAPTCHA.
+- **Form handling:** Azure Function or Power Automate endpoint → lead log → acknowledgement right away (up to the hourly cap) → notification to Jadrin. Spam: Cloudflare Turnstile in Managed mode, plus the honeypot, the reserved-domain filter, and the hourly acknowledgement cap. Most visitors see nothing; some see Cloudflare's own checkbox panel, which we can't restyle.
 - **Contact:** hello@viispartners.com, on the site and in every message a visitor sees. The acknowledgement email is signed by Jadrin from jgarcia@viispartners.com, and lead notifications go there. Sign-off and legal entity name render as **VIIS, LLC (d/b/a VIIS Partners)** until the Texas assumed-name filing is complete.
 - **Responsive:** 375 / 768 / 1440 verified. No horizontal scroll at any width.
 - **Dark theme only** is acceptable for this design — but set `color-scheme` and paint an explicit background so nothing inherits.

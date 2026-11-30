@@ -12,12 +12,11 @@
 export const TURNSTILE_TEST_SITE_KEY = '1x00000000000000000000AA';
 
 /**
- * The production widget's site key. It holds the test key until the
- * production widget exists; the README's Turnstile section says where the
- * real one comes from. The secret must change at the same time: a real key
- * with the test secret (or the reverse) rejects every visitor.
+ * The production widget's site key (Managed mode; hostnames viispartners.com
+ * and www.viispartners.com). It pairs with the TURNSTILE_SECRET_KEY app
+ * setting: replace both together, or every visitor is refused.
  */
-export const TURNSTILE_SITE_KEY = TURNSTILE_TEST_SITE_KEY;
+export const TURNSTILE_SITE_KEY = '0x4AAAAAAGZqEYXKXSGXykvw';
 
 /** Must match TURNSTILE_ACTION in api/src/lib/turnstile.ts (a test checks it). */
 export const TURNSTILE_ACTION = 'audit_form';
