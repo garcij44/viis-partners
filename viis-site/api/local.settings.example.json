@@ -13,6 +13,8 @@
     "MAIL_NOTIFY_TO": "jgarcia@viispartners.com",
 
     "RATE_LIMIT_PER_HOUR": "5",
-    "ACK_LIMIT_PER_HOUR": "10"
+    "ACK_LIMIT_PER_HOUR": "3",
+
+    "TURNSTILE_SECRET_KEY": "1x0000000000000000000000000000000AA"
   }
 }

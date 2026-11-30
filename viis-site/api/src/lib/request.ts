@@ -23,7 +23,13 @@ export function clientIp(request: HttpRequest): string {
   return first ? stripPort(first) : UNKNOWN_IP;
 }
 
-export const hashIp = (ip: string): string => createHash('sha256').update(ip).digest('hex').slice(0, 32);
+/** The first half of a SHA-256: a stable pseudonym that cannot be reversed to the value. */
+export const sha256Prefix = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 32);
+
+export const hashIp = (ip: string): string => sha256Prefix(ip);
+
+/** Case and surrounding space folded first, so one address always gives one hash. */
+export const hashEmail = (email: string): string => sha256Prefix(email.trim().toLowerCase());
 
 export const hourBucket = (now: Date): number => Math.floor(now.getTime() / 3_600_000);
 

@@ -1,18 +1,25 @@
 ---
 /**
  * AuditForm — the site's primary conversion point (brief §2.8). Five fields
- * and nothing else. It works with zero JavaScript as a plain POST to the
- * managed function at /api/audit, which answers a navigation submit with a
- * redirect to /thanks/ and a fetch submit with JSON. public/scripts/audit.js
- * only enhances it: inline errors, inline states, no browser bubbles, and
- * never a client-side bot gate. With JS on it also carries the landing
+ * and nothing else. It posts to the managed function at /api/audit, which
+ * answers a navigation submit with a redirect to /thanks/ and a fetch
+ * submit with JSON. public/scripts/audit.js enhances it: inline errors,
+ * inline states, no browser bubbles. With JS on it also carries the landing
  * link's campaign tags (public/scripts/source.js) in the POST body; they are
  * not fields, never render, and cannot fail a submission.
  *
- * SECURITY: every check here is usability. api/src/lib/validate.ts is the
- * boundary; it normalises, length-limits, rejects, and rate-limits.
+ * Cloudflare Turnstile (src/data/turnstile.ts) adds a token to the POST,
+ * and the function refuses any request without a valid one. Turnstile
+ * needs JavaScript, so with JS off the form cannot be accepted; the
+ * <noscript> line says so and gives the email fallback.
+ *
+ * SECURITY: every check here is usability. api/src/lib/validate.ts and
+ * api/src/lib/turnstile.ts are the boundary.
  */
 import Button from './Button.astro';
+import { TURNSTILE_ACTION, turnstileSiteKey } from '../data/turnstile';
+
+const siteKey = turnstileSiteKey(import.meta.env.DEV);
 
 interface Field {
   id: string;
@@ -66,6 +73,28 @@ const fields: Field[] = [
     ))
   }
 
+  {/* WHY interaction-only: in Managed mode most visitors pass without
+      seeing anything, so the widget only takes space when Cloudflare needs
+      a click. WHY compact: the form is 222px wide at a 320px viewport, and
+      the normal and flexible sizes need 300px; compact is 150px. */}
+  <div
+    class="cf-turnstile turnstile"
+    data-sitekey={siteKey}
+    data-action={TURNSTILE_ACTION}
+    data-theme="dark"
+    data-size="compact"
+    data-appearance="interaction-only"
+  >
+  </div>
+
+  <noscript>
+    <p class="t-small fg-2">
+      This form needs JavaScript for its bot check. Without it, email <a
+        href="mailto:hello@viispartners.com">hello@viispartners.com</a> and we will run the audit from
+      there.
+    </p>
+  </noscript>
+
   <div class="actions">
     <Button type="submit" data-submit>
       <span data-submit-label>Get your free site audit</span>
@@ -82,6 +111,10 @@ const fields: Field[] = [
 <!-- Enhancement served as a static, same-origin module so the strict CSP
      (script-src 'self') allows it with no hash or nonce. -->
 <script is:inline type="module" src="/scripts/audit.js"></script>
+<!-- Cloudflare's loader, never self-hosted or cached (Cloudflare requires it
+     be loaded from its own origin). Allowed by script-src and frame-src
+     https://challenges.cloudflare.com in staticwebapp.config.json. -->
+<script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 
 <style>
   .audit-form {
@@ -99,6 +132,15 @@ const fields: Field[] = [
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+
+  /* WHY the negative margin: in interaction-only mode the widget is 0px tall
+     until Cloudflare needs a click, but it is still a flex item, so the form
+     would add a whole --sp-5 gap above the button for nothing. Cancelling
+     its trailing gap keeps the idle form's rhythm exactly as before; when
+     the widget does show, it keeps --sp-5 above and --sp-2 below. */
+  .turnstile {
+    margin-bottom: calc(-1 * var(--sp-5));
   }
 
   .field {

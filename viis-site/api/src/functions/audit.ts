@@ -1,8 +1,10 @@
 /**
  * POST /api/audit — the free site audit request.
  *
- * Order of operations, and why: honeypot first (bots get a success and
- * nothing else happens), validation, rate limit, then certain spam (a
+ * Order of operations, and why: the Turnstile token is verified before
+ * anything else, and without a valid one nothing is stored or sent (fail
+ * closed). Then the honeypot (bots get a success and nothing else
+ * happens), validation, rate limit, then certain spam (a
  * reserved test domain) is stored flagged and answered as a success with
  * no email. A real lead is written to the table before any email is
  * attempted, because the log is the record and email is the notification.
@@ -15,10 +17,11 @@ import { loadConfig, type Config } from '../lib/config';
 import { TableLeadStore, type LeadRecord, type LeadStore } from '../lib/leadLog';
 import { attempt, logError, logEvent } from '../lib/logging';
 import { AcsMailer, LogMailer, type Mailer } from '../lib/mail';
-import { clientIp, hashIp, hourBucket, readForm, UNKNOWN_IP } from '../lib/request';
-import { CONTACT, failure, invalid, RATE_LIMITED, SERVER_ERROR, success, wantsJson } from '../lib/respond';
+import { clientIp, hashEmail, hashIp, hourBucket, readForm, UNKNOWN_IP } from '../lib/request';
+import { CONTACT, failure, invalid, NOT_VERIFIED, RATE_LIMITED, SERVER_ERROR, success, wantsJson } from '../lib/respond';
 import { spamReasonOf, type SpamReason } from '../lib/spam';
 import { ackHoldNote, ackMessage, hostOf, notifyMessage, type AckHold } from '../lib/templates';
+import { TOKEN_FIELD, verifyToken, type HumanCheck } from '../lib/turnstile';
 import { fieldsFrom, isHoneypotTripped, oneLine, sourceFrom, validateLead, type Lead, type LeadSource } from '../lib/validate';
 
 export interface Deps {
@@ -26,6 +29,8 @@ export interface Deps {
   store: LeadStore;
   mailer: Mailer;
   now: () => Date;
+  /** Cloudflare siteverify in production; `ip` is null when unknown. */
+  verifyHuman: (token: string, ip: string | null) => Promise<HumanCheck>;
 }
 
 interface Outcome {
@@ -67,9 +72,11 @@ function recordOf(deps: Deps, submission: Submission, request: HttpRequest): Lea
   };
 }
 
-/** Stored for the record, never mailed. The caller answers with a plain success. */
+/** Stored for the record, never mailed, the stranger's address hashed. The caller answers with a plain success. */
 async function quarantine(deps: Deps, context: InvocationContext, record: LeadRecord, reason: SpamReason): Promise<void> {
-  const saved = await attempt(context, 'audit.store', () => deps.store.saveLead({ ...record, spamReason: reason }));
+  const { email, ...rest } = record;
+  const spam = { ...rest, emailHash: hashEmail(email), spamReason: reason };
+  const saved = await attempt(context, 'audit.store', () => deps.store.saveSpam(spam));
   logEvent(context, 'audit.spam', { reason, host: hostOf(record.website), saved, ipHash: record.ipHash.slice(0, 12) });
 }
 
@@ -111,6 +118,20 @@ async function capture(deps: Deps, context: InvocationContext, record: LeadRecor
   return { saved, notified };
 }
 
+async function isHuman(deps: Deps, context: InvocationContext, form: FormData, request: HttpRequest): Promise<boolean> {
+  const token = form.get(TOKEN_FIELD);
+  const ip = clientIp(request);
+  let check: HumanCheck;
+  try {
+    check = await deps.verifyHuman(typeof token === 'string' ? token : '', ip === UNKNOWN_IP ? null : ip);
+  } catch (error: unknown) {
+    logError(context, 'audit.turnstile', error);
+    return false;
+  }
+  if (!check.ok) logEvent(context, 'audit.blocked', { reason: check.reason });
+  return check.ok;
+}
+
 export function createHandler(getDeps: () => Deps) {
   return async function handleAudit(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     const asJson = wantsJson(request);
@@ -124,6 +145,7 @@ export function createHandler(getDeps: () => Deps) {
     for (const warning of deps.config.warnings) logEvent(context, 'audit.config.warning', { warning });
     const form = await readForm(request);
     if (!form) return failure(asJson, 400, `The form could not be read. Try again, or email ${CONTACT}.`);
+    if (!(await isHuman(deps, context, form, request))) return failure(asJson, 403, NOT_VERIFIED);
     if (isHoneypotTripped(form)) {
       logEvent(context, 'audit.dropped', { reason: 'honeypot' });
       return success(asJson, deps.config.thanksPath);
@@ -157,6 +179,7 @@ function productionDeps(): Deps {
       store: new TableLeadStore(config.tableConnectionString, config.tableName),
       mailer: config.mailTransport === 'log' ? new LogMailer() : new AcsMailer(config.mailConnectionString, config.mailFrom),
       now: () => new Date(),
+      verifyHuman: (token, ip) => verifyToken(token, ip, config.turnstileSecret),
     };
   }
   return cached;

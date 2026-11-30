@@ -38,13 +38,14 @@ const wrap = (body: string): string =>
   `<!doctype html><html lang="en"><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#121319">${body}</body></html>`;
 
 /**
- * WHY no submitted website here: mail clients auto-link a bare host, and
- * the visitor's address is whatever the form was given. The acknowledgement
- * carries only the name, which validateLead has already proven link-free.
+ * WHY nothing submitted appears here: the acknowledgement goes to whatever
+ * address was typed, so any echoed field (a name, a website) would let a
+ * stranger put their own words or links in mail from our domain. It is
+ * the same fixed text for everyone.
  */
 export function ackMessage(lead: LeadRecord, replyTo: string): Message {
   const lines = [
-    `Hi ${lead.name},`,
+    'Hi there,',
     'Your request for a free audit of your site is in.',
     `Here is what happens next. We run the ${AUDIT_POINT_COUNT}-point check across your site, the foundation under it (DNS, domain, and email authentication), search, and risk. Then we write it up and send you the report within three business days. No obligation, and the report is yours whether or not we work together.`,
     'We do all of this from the outside, using nothing but your domain. We never need access to your systems. A few things can only be checked from the inside, and the report tells you exactly which ones.',

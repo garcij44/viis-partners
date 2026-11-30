@@ -6,6 +6,8 @@
  * ConfigError, which the handler turns into a 500 with a clear log line,
  * so a half-configured deployment fails loudly instead of dropping leads.
  */
+import { isTestSecret } from './turnstile';
+
 export class ConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -25,6 +27,8 @@ export interface Config {
   readonly ratePerHour: number;
   /** Acknowledgements allowed across all visitors in any rolling hour. */
   readonly ackPerHour: number;
+  /** Never logged or returned; sent only to Cloudflare's siteverify. */
+  readonly turnstileSecret: string;
   readonly thanksPath: string;
   /** Settings that were unusable and replaced by their default; logged per request. */
   readonly warnings: readonly string[];
@@ -53,7 +57,9 @@ function parsePositiveInt(value: string, fallback: number): number {
 
 // WHY a ceiling: the rolling window is stored as one table property, and an
 // absurd cap would defeat the breaker anyway.
-const ACK_CAP_DEFAULT = 10;
+// WHY 3: real leads arrive about once a month, and over the cap the owner is
+// still notified and replies by hand, so a low cap costs almost nothing.
+const ACK_CAP_DEFAULT = 3;
 const ACK_CAP_MAX = 1000;
 
 /**
@@ -71,7 +77,10 @@ function parseAckCap(value: string, warnings: string[]): number {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const mailTransport = parseTransport(read(env, 'MAIL_TRANSPORT'));
-  const required = ['LEADS_TABLE_CONNECTION_STRING'];
+  // WHY required even locally: verification fails closed, so a missing
+  // secret must surface as a configuration error, not as every visitor
+  // being told they look like a bot.
+  const required = ['LEADS_TABLE_CONNECTION_STRING', 'TURNSTILE_SECRET_KEY'];
   if (mailTransport === 'acs') required.push('MAIL_CONNECTION_STRING', 'MAIL_FROM');
   const missing = required.filter((key) => !read(env, key));
   if (missing.length > 0) {
@@ -80,6 +89,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     );
   }
   const warnings: string[] = [];
+  const turnstileSecret = read(env, 'TURNSTILE_SECRET_KEY');
+  if (isTestSecret(turnstileSecret)) {
+    warnings.push('TURNSTILE_SECRET_KEY is a Cloudflare test key, so the bot check proves nothing. Local use only.');
+  }
   return {
     tableConnectionString: read(env, 'LEADS_TABLE_CONNECTION_STRING'),
     tableName: read(env, 'LEADS_TABLE_NAME') || 'leads',
@@ -89,6 +102,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     notifyTo: read(env, 'MAIL_NOTIFY_TO') || DEFAULT_NOTIFY_TO,
     ratePerHour: parsePositiveInt(read(env, 'RATE_LIMIT_PER_HOUR'), 5),
     ackPerHour: parseAckCap(read(env, 'ACK_LIMIT_PER_HOUR'), warnings),
+    turnstileSecret,
     thanksPath: '/thanks/',
     warnings,
   };

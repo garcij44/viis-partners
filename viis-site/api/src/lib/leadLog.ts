@@ -19,12 +19,21 @@ export interface LeadRecord extends Lead, LeadSource {
   receivedAt: string;
   ipHash: string;
   userAgent: string;
-  /** Set on a submission kept for the record but never treated as a lead. */
-  spamReason?: SpamReason;
+}
+
+/**
+ * A submission kept for the record but never treated as a lead. The email
+ * address belongs to a stranger the bot typed in, so only its hash is
+ * kept; the type has no `email`, so the plain address cannot be stored.
+ */
+export interface SpamRecord extends Omit<LeadRecord, 'email'> {
+  emailHash: string;
+  spamReason: SpamReason;
 }
 
 export interface LeadStore {
   saveLead(lead: LeadRecord): Promise<void>;
+  saveSpam(record: SpamRecord): Promise<void>;
   /** Increments the counter for `key` and returns the new count. */
   incrementRate(key: string): Promise<number>;
   /**
@@ -79,13 +88,20 @@ export class TableLeadStore implements LeadStore {
     return this.ready;
   }
 
-  async saveLead(lead: LeadRecord): Promise<void> {
+  saveLead(lead: LeadRecord): Promise<void> {
+    return this.write(lead.receivedAt, { ...lead, status: 'new' });
+  }
+
+  saveSpam(record: SpamRecord): Promise<void> {
+    return this.write(record.receivedAt, { ...record, spam: true, status: 'spam' });
+  }
+
+  private async write(receivedAt: string, fields: Record<string, unknown>): Promise<void> {
     await this.ensureTable();
     await this.client.createEntity({
-      partitionKey: `lead-${lead.receivedAt.slice(0, 7)}`,
-      rowKey: `${invertedMillis(lead.receivedAt)}-${randomUUID()}`,
-      ...lead,
-      ...(lead.spamReason ? { spam: true, status: 'spam' } : { status: 'new' }),
+      partitionKey: `lead-${receivedAt.slice(0, 7)}`,
+      rowKey: `${invertedMillis(receivedAt)}-${randomUUID()}`,
+      ...fields,
     });
   }
 
